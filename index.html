@@ -323,7 +323,9 @@ const CORE_FIELDS = [
     opts:[["unknown","Not decided"],["platform","Platform"],["recipient","Recipient"],["shared","Shared"],["none","No fee or spread"]]},
   {id:"selleramt", label:"When is the recipient's amount finalized?", tip:"Whether the recipient sees a guaranteed amount before conversion, or an estimate set when the conversion actually happens.",
     opts:[["unknown","Not decided"],["indicative","At the moment of conversion"],["fixed_before","Before conversion (fixed early)"]]},
-  {id:"gainloss", label:"If fixed early, who absorbs rate movement?", tip:"Only relevant if the amount is locked in before conversion — who owns the gain or loss if the rate moves in between.",
+  {id:"quoteTiming", label:"If fixed early, when was it quoted relative to the rate lock?", tip:"Whether the fixed amount was set at the exact same moment the rate was locked (no exposure) or earlier than that (creates an exposure window someone must own).",
+    opts:[["unknown","Not decided"],["same","Same moment as the rate lock"],["before","Earlier than the rate lock"]]},
+  {id:"gainloss", label:"If quoted earlier, who absorbs rate movement?", tip:"Only relevant if the amount was locked in before the rate itself — who owns the gain or loss if the rate moves in between.",
     opts:[["unknown","Not decided yet"],["platform","The platform"],["recipient","The recipient"]]},
   {id:"refund", label:"Refund FX policy defined?", tip:"Whether there's a rule for handling currency differences when a refund happens after conversion.",
     opts:[["unknown","Not decided yet"],["defined","Yes, defined"]]},
@@ -369,6 +371,11 @@ function fieldHTML(f){
 
 document.getElementById('recipientFields').innerHTML = `
   <div class="field">
+    <label>Source funds are held in</label>
+    <div class="staticbox">USD — US dollar</div>
+    <input type="hidden" id="sourceCurrency" value="USD"/>
+  </div>
+  <div class="field">
     <label>Recipient is located in <button type="button" class="tip-btn" data-tip="The country determines the corridor's regulatory context and which currency the recipient actually receives.">ⓘ</button></label>
     <div class="tip-text"></div>
     <select id="country">${COUNTRY_CURRENCY.map(([c])=>`<option value="${c}">${c}</option>`).join('')}</select>
@@ -413,7 +420,7 @@ function syncCurrency(){
   document.getElementById('regnote').textContent = REG_NOTES[country] || DEFAULT_REG_NOTE;
 }
 
-const LOCKABLE_IDS = ['country','reltype','corridor','fxparty','feeparty','selleramt','gainloss','refund','returned','recon','stage','compliance','c1','c2'];
+const LOCKABLE_IDS = ['country','reltype','corridor','fxparty','feeparty','selleramt','quoteTiming','gainloss','refund','returned','recon','stage','compliance','c1','c2'];
 function applyLockState(){
   const locked = !!document.getElementById('presetSelect').value;
   LOCKABLE_IDS.forEach(id=>{ const el=document.getElementById(id); if(el) el.disabled = locked; });
@@ -442,8 +449,10 @@ function buildCore(s){
 
   if(s.selleramt === "unknown") items.push({state:"blocker", id:"B7", label:"Amount timing", d:"Not decided whether the amount is fixed early or finalized at conversion."});
   else if(s.selleramt === "indicative") items.push({state:"warning", id:"W3", label:"Amount timing", d:"Finalized at conversion — confirm this is disclosed as an estimate."});
+  else if(s.quoteTiming === "unknown") items.push({state:"blocker", id:"B7b", label:"Quote timing", d:"The amount is fixed early, but it hasn't been decided whether it was quoted at the same moment as the rate lock or earlier."});
+  else if(s.quoteTiming === "same") items.push({state:"ok", id:"—", label:"Amount timing", d:"Fixed at the same moment the rate is locked — no exposure window exists."});
   else {
-    items.push({state:"warning", id:"W1", label:"Amount timing", d:"Fixed before conversion — rate movement in between must be owned."});
+    items.push({state:"warning", id:"W1", label:"Amount timing", d:"Fixed earlier than the rate lock — rate movement in between must be owned."});
     if(s.gainloss === "unknown") items.push({state:"blocker", id:"B12", label:"Rate-movement ownership", d:"Amount is fixed early but nobody owns the resulting gain or loss."});
     else items.push({state:"ok", id:"—", label:"Rate-movement ownership", d:(s.gainloss==="platform"?"The platform":"The recipient") + " absorbs any gain or loss."});
   }
@@ -459,7 +468,7 @@ function buildCompliance(s){
   if(s.compliance === "in_progress") return {state:"blocker", id:"B-COMPLY", label:"Compliance review", d:"In progress but not complete. " + note};
   if(s.compliance === "rejected") return {state:"blocker", id:"B-COMPLY", label:"Compliance review", d:"Rejected by compliance. " + note};
   if(s.compliance === "approved_conditions") return {state:"warning", id:"W-COMPLY", label:"Compliance review", d:"Approved with conditions — confirm they're tracked and met. " + note};
-  return {state:"ok", id:"—", label:"Compliance review", d:"Approved. " + note};
+  return {state:"ok", id:"—", label:"Compliance review", d:"Compliance approval has been recorded. This tool does not independently verify the approval — see the jurisdiction note below."};
 }
 
 const CONTEXT_LOGIC = {
@@ -483,9 +492,27 @@ function readForm(){
   const g = id => { const el = document.getElementById(id); return el ? el.value : undefined; };
   return {
     country:g('country'), pay:g('pay'), corridor:g('corridor'), fxparty:g('fxparty'), feeparty:g('feeparty'),
-    selleramt:g('selleramt'), gainloss:g('gainloss'), refund:g('refund'), returned:g('returned'),
+    selleramt:g('selleramt'), quoteTiming:g('quoteTiming'), gainloss:g('gainloss'), refund:g('refund'), returned:g('returned'),
     recon:g('recon'), stage:g('stage'), reltype:g('reltype'), compliance:g('compliance'), c1:g('c1'), c2:g('c2'),
   };
+}
+
+function updateConditionalFields(){
+  const fixedEarly = document.getElementById('selleramt').value === "fixed_before";
+  document.getElementById('quoteTiming').closest('.field').style.display = fixedEarly ? "block" : "none";
+  if(!fixedEarly) document.getElementById('quoteTiming').value = "unknown";
+
+  const hasGap = fixedEarly && document.getElementById('quoteTiming').value === "before";
+  document.getElementById('gainloss').closest('.field').style.display = hasGap ? "block" : "none";
+  if(!hasGap) document.getElementById('gainloss').value = "unknown";
+}
+
+function updateTraceTitle(){
+  const country = document.getElementById('country').value;
+  const pay = document.getElementById('pay').value;
+  const rel = document.getElementById('reltype').value;
+  const relLabel = {marketplace_seller:"marketplace seller", b2b_supplier:"B2B supplier", contractor_payroll:"contractor / payroll"}[rel];
+  document.getElementById('traceTitle').textContent = `compile trace — USD → ${pay} · ${country} · ${relLabel}`;
 }
 
 function clearTrace(){
@@ -496,6 +523,8 @@ function clearTrace(){
 }
 
 function compile(){
+  updateConditionalFields();
+  updateTraceTitle();
   const form = readForm();
   const core = buildCore(form);
   const compliance = buildCompliance(form);
@@ -506,7 +535,7 @@ function compile(){
   const warnings = items.filter(i=>i.state==="warning");
   let cls, label, note;
   if(blockers.length){ cls="blocked"; label="BLOCKED"; note = blockers.length + " mandatory decision(s) unresolved."; }
-  else if(warnings.length){ cls="warn"; label="CONDITIONALLY READY"; note = "No blockers — " + warnings.length + " risk(s) need an owner to sign off."; }
+  else if(warnings.length){ cls="warn"; label="CONDITIONALLY READY"; note = "No blockers — " + warnings.length + " risk(s) require review."; }
   else { cls="ready"; label="READY FOR APPROVAL"; note = "All required decisions are complete for this relationship type."; }
 
   const pill = document.getElementById('verdictPill');
@@ -570,6 +599,8 @@ document.addEventListener('input', (e)=>{
 renderContextFields();
 syncCurrency();
 applyLockState();
+updateConditionalFields();
+updateTraceTitle();
 clearTrace();
 </script>
 </body>
