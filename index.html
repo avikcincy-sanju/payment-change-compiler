@@ -275,6 +275,18 @@
       <p class="section-label"><span class="layer comp">COMPLIANCE</span> regulatory review</p>
       <div class="fieldgrid" id="complianceFields"></div>
 
+      <p class="section-label"><span class="layer" style="color:var(--text-secondary);border-color:var(--border-strong);">OPTIONAL</span> additional considerations</p>
+      <div class="field" style="margin-bottom:14px;">
+        <label style="display:flex; gap:16px; flex-wrap:wrap; font-size:13px;">
+          <span><input type="checkbox" id="provToggle" style="width:auto;"/> New payout provider or rail</span>
+          <span><input type="checkbox" id="jurToggle" style="width:auto;"/> New seller jurisdiction</span>
+          <span><input type="checkbox" id="liqToggle" style="width:auto;"/> Payout timing changed</span>
+        </label>
+      </div>
+      <div class="fieldgrid" id="provFields" style="display:none;"></div>
+      <div class="fieldgrid" id="jurFields" style="display:none;"></div>
+      <div class="fieldgrid" id="liqFields" style="display:none;"></div>
+
       <p class="section-label"><span class="layer ctx">L2 · CONTEXT</span> <span id="ctxHeader">marketplace seller specifics</span></p>
       <div class="fieldgrid" id="contextFields"></div>
     </div>
@@ -360,6 +372,65 @@ const CONTEXT_FIELDS = {
       opts:[["no","Not identified"],["yes","Identified"]]},
   ]},
 };
+
+const PROV_FIELDS = [
+  {id:"provContract", label:"New provider contractually onboarded?", tip:"Whether a signed contract or agreement exists with the new payout provider or rail.",
+    opts:[["no","Not confirmed"],["yes","Yes"]]},
+  {id:"provIntegration", label:"Integration work complete?", tip:"Whether the API/technical integration with the new provider is finished.",
+    opts:[["no","Not complete"],["yes","Complete"]]},
+  {id:"provCutover", label:"Cutover / rollback plan defined?", tip:"Whether there's a defined plan for switching over to the new provider and rolling back if something goes wrong.",
+    opts:[["no","Not defined"],["yes","Defined"]]},
+];
+const JUR_FIELDS = [
+  {id:"jurEntity", label:"Contracting entity defined for this jurisdiction?", tip:"Whether a specific legal entity has been confirmed to contract with sellers in this new jurisdiction.",
+    opts:[["no","Not confirmed"],["yes","Confirmed"]]},
+  {id:"jurKyb", label:"KYB / sanctions screening covers this jurisdiction?", tip:"Whether onboarding and sanctions screening processes have been confirmed to actually cover this new jurisdiction.",
+    opts:[["no","Not confirmed"],["yes","Confirmed"]]},
+  {id:"jurTax", label:"Tax information collection defined?", tip:"Whether there's a defined process for collecting the right tax information from sellers in this jurisdiction.",
+    opts:[["no","Not defined"],["yes","Defined"]]},
+];
+const LIQ_FIELDS = [
+  {id:"liqSource", label:"Liquidity / prefunding source defined?", tip:"Whether a funding source has been identified to support the new payout timing model.",
+    opts:[["no","Not defined"],["yes","Defined"]]},
+  {id:"liqReserve", label:"Reserve requirement assessed?", tip:"Whether reserve or float requirements for the new timing model have been assessed — only blocks at launch approval.",
+    opts:[["no","Not assessed"],["yes","Assessed"]]},
+  {id:"liqFraud", label:"Fraud/risk exposure reassessed?", tip:"Faster payouts change the fraud and reversal risk profile — whether that's been reassessed for this change.",
+    opts:[["no","Not reassessed"],["yes","Reassessed"]]},
+];
+
+document.getElementById('provFields').innerHTML = PROV_FIELDS.map(fieldHTML).join('');
+document.getElementById('jurFields').innerHTML = JUR_FIELDS.map(fieldHTML).join('');
+document.getElementById('liqFields').innerHTML = LIQ_FIELDS.map(fieldHTML).join('');
+
+['provToggle','jurToggle','liqToggle'].forEach(id=>{
+  document.getElementById(id).addEventListener('change', ()=>{
+    document.getElementById('provFields').style.display = document.getElementById('provToggle').checked ? 'grid' : 'none';
+    document.getElementById('jurFields').style.display = document.getElementById('jurToggle').checked ? 'grid' : 'none';
+    document.getElementById('liqFields').style.display = document.getElementById('liqToggle').checked ? 'grid' : 'none';
+    compile();
+  });
+});
+
+function buildOperational(s){
+  const items = [];
+  if(s.provOn){
+    if(s.provContract !== "yes") items.push({state:"blocker", id:"PROV-1", label:"New provider not contracted", d:"The new payout provider or rail has not been confirmed as contractually onboarded."});
+    if(s.stage === "launch_approval" && s.provIntegration !== "yes") items.push({state:"blocker", id:"PROV-2", label:"Integration incomplete", d:"API/integration work for the new provider is not complete and this is at launch approval."});
+    if(s.provCutover !== "yes") items.push({state:"warning", id:"PROV-3", label:"No cutover/rollback plan", d:"Define a cutover and rollback plan before switching payout providers or rails."});
+  }
+  if(s.jurOn){
+    if(s.jurEntity !== "yes") items.push({state:"blocker", id:"JUR-1", label:"Contracting entity undefined", d:"No legal entity has been confirmed to contract with sellers in this new jurisdiction."});
+    if(s.jurKyb !== "yes") items.push({state:"blocker", id:"JUR-2", label:"KYB/sanctions coverage unconfirmed", d:"Onboarding and sanctions screening have not been confirmed to cover this jurisdiction."});
+    if(s.jurTax !== "yes") items.push({state:"warning", id:"JUR-3", label:"Tax information collection undefined", d:"Define how tax information will be collected for sellers in this jurisdiction."});
+  }
+  if(s.liqOn){
+    if(s.liqSource !== "yes") items.push({state:"blocker", id:"LIQ-1", label:"Liquidity source undefined", d:"No funding source has been defined for the changed payout timing model."});
+    if(s.stage === "launch_approval" && s.liqReserve !== "yes") items.push({state:"blocker", id:"LIQ-2", label:"Reserve requirement unassessed", d:"Reserve or float requirements for the new timing model have not been assessed, and this is at launch approval."});
+    if(s.liqFraud !== "yes") items.push({state:"warning", id:"LIQ-3", label:"Fraud/risk exposure not reassessed", d:"Faster payout timing changes the fraud and reversal risk profile — confirm this has been reassessed."});
+  }
+  return items;
+}
+
 
 function fieldHTML(f){
   return `<div class="field">
@@ -490,10 +561,14 @@ const GLYPH = {ok:"✓", warning:"!", blocker:"✕"};
 
 function readForm(){
   const g = id => { const el = document.getElementById(id); return el ? el.value : undefined; };
+  const c = id => { const el = document.getElementById(id); return el ? el.checked : false; };
   return {
     country:g('country'), pay:g('pay'), corridor:g('corridor'), fxparty:g('fxparty'), feeparty:g('feeparty'),
     selleramt:g('selleramt'), quoteTiming:g('quoteTiming'), gainloss:g('gainloss'), refund:g('refund'), returned:g('returned'),
     recon:g('recon'), stage:g('stage'), reltype:g('reltype'), compliance:g('compliance'), c1:g('c1'), c2:g('c2'),
+    provOn:c('provToggle'), provContract:g('provContract'), provIntegration:g('provIntegration'), provCutover:g('provCutover'),
+    jurOn:c('jurToggle'), jurEntity:g('jurEntity'), jurKyb:g('jurKyb'), jurTax:g('jurTax'),
+    liqOn:c('liqToggle'), liqSource:g('liqSource'), liqReserve:g('liqReserve'), liqFraud:g('liqFraud'),
   };
 }
 
@@ -528,8 +603,9 @@ function compile(){
   const form = readForm();
   const core = buildCore(form);
   const compliance = buildCompliance(form);
+  const operational = buildOperational(form);
   const ctx = (CONTEXT_LOGIC[form.reltype] || (()=>[]))(form);
-  const items = core.concat([compliance]).concat(ctx);
+  const items = core.concat([compliance]).concat(operational).concat(ctx);
 
   const blockers = items.filter(i=>i.state==="blocker");
   const warnings = items.filter(i=>i.state==="warning");
