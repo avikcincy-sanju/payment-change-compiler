@@ -589,6 +589,8 @@ document.getElementById('resetBtn').addEventListener('click', ()=>{
   document.getElementById('c1').value = CONTEXT_FIELDS.marketplace_seller.fields[0].opts[0][0];
   document.getElementById('c2').value = CONTEXT_FIELDS.marketplace_seller.fields[1].opts[0][0];
   applyLockState();
+  updateConditionalFields();
+  updateTraceTitle();
   clearTrace();
 });
 
